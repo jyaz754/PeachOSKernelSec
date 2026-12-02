@@ -12,6 +12,22 @@ void panic(const char* msg);
 void kernel_page();
 void kernel_registers();
 
+struct user
+{
+    int user_auth;
+    char username[10];
+    char password[20];
+};
+
+struct user_database
+{
+    int user_count;
+    struct user profile[10];
+};
+void load_users(struct user_database* current_users);
+// useless due to no write ability in PEACH OS so I added the writeto File to do that instead, 
+//run outside of PEACHOS so I could use libraries like <stdio.h>
+void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users);
 
 #define ERROR(value) (void*)(value)
 #define ERROR_I(value) (int)(value)

@@ -24,6 +24,7 @@ uint16_t terminal_row = 0;
 uint16_t terminal_col = 0;
 
 
+
 uint16_t terminal_make_char(char c, char colour)
 {
     return (colour << 8) | c;
@@ -101,6 +102,40 @@ struct gdt_structured gdt_structured[PEACHOS_TOTAL_GDT_SEGMENTS] = {
     {.base = 0x00, .limit = 0xffffffff, .type = 0xf2},             // User data segment
     {.base = (uint32_t)&tss, .limit=sizeof(tss), .type = 0xE9}      // TSS Segment
 };
+
+void load_users(struct user_database* current_database)
+{
+    int UserFile = fopen("0:/Users.txt", "r", 2);
+    if (UserFile != 0)
+    {
+        fread(current_database, sizeof(struct user_database), 1, UserFile);
+        fclose(UserFile);
+    }
+}
+// pretty useless becuase I cannot write to file in PeachOS, have to do outside of it. 
+
+void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users)
+{
+    if (current_users->user_count >= 10)
+    {
+        return;
+    }
+
+    struct user add_user = {0};
+
+    add_user.user_auth = auth_level;
+
+    strncpy(add_user.username, username, sizeof(add_user.username) - 1);
+    strncpy(add_user.password, user_password, sizeof(add_user.password) - 1);
+
+    int curr_user_count = current_users->user_count;
+
+    current_users->profile[curr_user_count] = add_user;
+
+    current_users->user_count++;
+}
+
+
 void kernel_main()
 {
     usr_auth_level = 2; // make basic id to admin for loadup will change after initialization
@@ -144,6 +179,11 @@ void kernel_main()
     isr80h_register_commands();
     
     // Initialize all the system keyboards
+
+    struct user_database current_database = {0};
+    load_users(&current_database); // loads all current users into user_database
+
+
     keyboard_init();
     // COMMENTED OUT SO I COULD USE TERMINAL WRITECHAR
     //struct process* process = 0;
@@ -154,6 +194,12 @@ void kernel_main()
     //}
 
     //task_run_first_ever_task();
+    usr_auth_level = 2;
+
+
+
+
+    /*
     usr_auth_level = 0; // set userId to open access. 
     void print_output_process(int varOut, char charname) {
         if (varOut != 0) {
@@ -250,4 +296,92 @@ void kernel_main()
     
 
     while(1) {}
+    */
+    // Administrator
+    add_users("admin", "admin123", 2, &current_database);
+
+    // Standard users
+    add_users("jsmith", "user123", 1, &current_database);
+    add_users("mwilson", "pass456", 1, &current_database);
+    add_users("tgreen", "pass789", 1, &current_database);
+
+    // Restricted users
+    add_users("guest", "guest123", 0, &current_database);
+    add_users("testuser", "test123", 0, &current_database);
+
+    struct user user1 = current_database.profile[0];
+    int user_count = current_database.user_count;
+    terminal_writechar('U', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('e', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar(' ', 0x0F);
+    terminal_writechar('C', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('u', 0x0F);
+    terminal_writechar('n', 0x0F);
+    terminal_writechar('t', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+    terminal_writechar(user_count + '0', 0x0F);
+    terminal_writechar('\n', 0x0F);
+
+    // Print username
+    terminal_writechar('U', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('e', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar('n', 0x0F);
+    terminal_writechar('a', 0x0F);
+    terminal_writechar('m', 0x0F);
+    terminal_writechar('e', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+
+    for (int i = 0; user1.username[i]; i++)
+    {
+        terminal_writechar(user1.username[i], 0x0F);
+    }
+
+    terminal_writechar('\n', 0x0F);
+
+    // Print password
+    terminal_writechar('P', 0x0F);
+    terminal_writechar('a', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('w', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar('d', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+
+    for (int i = 0; user1.password[i]; i++)
+    {
+        terminal_writechar(user1.password[i], 0x0F);
+    }
+
+    terminal_writechar('\n', 0x0F);
+
+    // Print authorization
+    terminal_writechar('A', 0x0F);
+    terminal_writechar('u', 0x0F);
+    terminal_writechar('t', 0x0F);
+    terminal_writechar('h', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar('i', 0x0F);
+    terminal_writechar('z', 0x0F);
+    terminal_writechar('a', 0x0F);
+    terminal_writechar('t', 0x0F);
+    terminal_writechar('i', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('n', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+
+    terminal_writechar(user1.user_auth + '0', 0x0F);
+
+    terminal_writechar('\n', 0x0F);
 }

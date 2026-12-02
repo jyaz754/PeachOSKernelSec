@@ -559,10 +559,14 @@ struct fat_item *fat16_new_fat_item_for_directory_item(struct disk *disk, struct
     }
     char temp_filename[13];
     fat16_get_full_relative_filename(item, temp_filename, sizeof(temp_filename));
-    f_item-> required_auth_level = 0; // ADDED for sec this tells that the default for new fat items are 0 / open
+    f_item-> required_auth_level = 1; // ADDED for sec this tells that the default for new fat items are 0 / open
     // basically a hardcode of permissions for files. It goes down from admin priv (secret) to user (regualr)
     // and lastly hello which is normal priv
     if (istrncmp(temp_filename, "SECRET.TXT", sizeof(temp_filename)) == 0)
+    {
+        f_item->required_auth_level = 2;
+    }
+    if (istrncmp(temp_filename, "USERS.TXT", sizeof(temp_filename)) == 0)
     {
         f_item->required_auth_level = 2;
     }

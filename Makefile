@@ -12,6 +12,7 @@ all: ./bin/boot.bin ./bin/kernel.bin user_programs
 	sudo cp ./hello.txt /mnt/d
 	sudo cp ./secret.txt /mnt/d
 	sudo cp ./regular.txt /mnt/d
+	sudo cp ./users.bin /mnt/d
 	sudo cp ./programs/blank/blank.bin /mnt/d
 	sudo umount /mnt/d
 ./bin/kernel.bin: $(FILES)
