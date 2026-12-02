@@ -33,8 +33,7 @@ void save_users(struct user_database* current_database)
 }
 
 // Add a user to the database
-void add_users(char* username, char* user_password,
-               int auth_level, struct user_database* current_users)
+void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users)
 {
     if (current_users->user_count >= 10)
     {
