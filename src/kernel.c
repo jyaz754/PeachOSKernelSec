@@ -18,13 +18,12 @@
 #include "gdt/gdt.h"
 #include "config.h"
 #include "status.h"
-
+#include "string/string.h"
 uint16_t* video_mem = 0;
 uint16_t terminal_row = 0;
 uint16_t terminal_col = 0;
 
-
-
+static int usr_auth_level = 2;
 uint16_t terminal_make_char(char c, char colour)
 {
     return (colour << 8) | c;
@@ -122,8 +121,14 @@ void add_users(char* username, char* user_password, int auth_level, struct user_
     }
 
     struct user add_user = {0};
-
-    add_user.user_auth = auth_level;
+    if (usr_auth_level < auth_level)
+    {
+        add_user.user_auth = usr_auth_level;
+    }
+    else {
+        add_user.user_auth = auth_level;
+    }
+    
 
     strncpy(add_user.username, username, sizeof(add_user.username) - 1);
     strncpy(add_user.password, user_password, sizeof(add_user.password) - 1);
@@ -135,6 +140,27 @@ void add_users(char* username, char* user_password, int auth_level, struct user_
     current_users->user_count++;
 }
 
+int change_user(char*username, char* user_password, struct user_database current_users, struct user* tmp_user)
+{
+    for (int i = 0; i < current_users.user_count; i++)
+    {
+        if (strncmp(username, current_users.profile[i].username, 10) == 0 && strncmp(user_password, current_users.profile[i].password, 20) == 0)
+        {
+            *tmp_user = current_users.profile[i];
+
+            usr_auth_level = tmp_user->user_auth;
+
+            return 1;
+        }
+    }
+    return 0;
+}
+struct user current_user = {0};
+
+int get_auth_level(void)
+{
+    return usr_auth_level;
+}
 
 void kernel_main()
 {
@@ -298,18 +324,20 @@ void kernel_main()
     while(1) {}
     */
     // Administrator
+    usr_auth_level = 2;
     add_users("admin", "admin123", 2, &current_database);
 
     // Standard users
     add_users("jsmith", "user123", 1, &current_database);
-    add_users("mwilson", "pass456", 1, &current_database);
+    add_users("mwilson", "pass456", 2, &current_database);
     add_users("tgreen", "pass789", 1, &current_database);
 
     // Restricted users
     add_users("guest", "guest123", 0, &current_database);
     add_users("testuser", "test123", 0, &current_database);
-
-    struct user user1 = current_database.profile[0];
+    usr_auth_level = 1;
+    change_user("mwilson", "pass456", current_database, &current_user);
+    //struct user current_user = current_user;
     int user_count = current_database.user_count;
     terminal_writechar('U', 0x0F);
     terminal_writechar('s', 0x0F);
@@ -338,9 +366,9 @@ void kernel_main()
     terminal_writechar(':', 0x0F);
     terminal_writechar(' ', 0x0F);
 
-    for (int i = 0; user1.username[i]; i++)
+    for (int i = 0; current_user.username[i]; i++)
     {
-        terminal_writechar(user1.username[i], 0x0F);
+        terminal_writechar(current_user.username[i], 0x0F);
     }
 
     terminal_writechar('\n', 0x0F);
@@ -357,9 +385,9 @@ void kernel_main()
     terminal_writechar(':', 0x0F);
     terminal_writechar(' ', 0x0F);
 
-    for (int i = 0; user1.password[i]; i++)
+    for (int i = 0; current_user.password[i]; i++)
     {
-        terminal_writechar(user1.password[i], 0x0F);
+        terminal_writechar(current_user.password[i], 0x0F);
     }
 
     terminal_writechar('\n', 0x0F);
@@ -381,7 +409,7 @@ void kernel_main()
     terminal_writechar(':', 0x0F);
     terminal_writechar(' ', 0x0F);
 
-    terminal_writechar(user1.user_auth + '0', 0x0F);
+    terminal_writechar(current_user.user_auth + '0', 0x0F);
 
     terminal_writechar('\n', 0x0F);
 }

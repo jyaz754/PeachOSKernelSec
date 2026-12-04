@@ -3,7 +3,6 @@
 #include <stdint.h>
 #include "task.h"
 #include "config.h"
-extern uint8_t usr_auth_level;
 struct process
 {
     // The process id

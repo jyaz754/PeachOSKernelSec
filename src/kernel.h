@@ -11,7 +11,6 @@ void print(const char* str);
 void panic(const char* msg);
 void kernel_page();
 void kernel_registers();
-
 struct user
 {
     int user_auth;
@@ -28,6 +27,8 @@ void load_users(struct user_database* current_users);
 // useless due to no write ability in PEACH OS so I added the writeto File to do that instead, 
 //run outside of PEACHOS so I could use libraries like <stdio.h>
 void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users);
+int change_user(char*username, char* user_password, struct user_database current_users, struct user* current_user);
+int get_auth_level(void); // this is so that you cannot change the auth value outside kernel.c
 
 #define ERROR(value) (void*)(value)
 #define ERROR_I(value) (int)(value)
