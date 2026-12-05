@@ -162,6 +162,20 @@ int get_auth_level(void)
     return usr_auth_level;
 }
 
+void super_priv(int req_auth_lvl)
+{
+    int temp_auth_lvl = current_user.user_auth;
+    struct process* curr_process = process_current();
+    if (req_auth_lvl > temp_auth_lvl)
+    {
+       curr_process->authLvl = 0;
+    }
+    else 
+    {
+        curr_process->authLvl = req_auth_lvl;
+    }
+}
+
 void kernel_main()
 {
     usr_auth_level = 2; // make basic id to admin for loadup will change after initialization

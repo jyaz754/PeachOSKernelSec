@@ -29,7 +29,7 @@ void load_users(struct user_database* current_users);
 void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users);
 int change_user(char*username, char* user_password, struct user_database current_users, struct user* current_user);
 int get_auth_level(void); // this is so that you cannot change the auth value outside kernel.c
-
+void super_priv(int req_auth_lvl);
 #define ERROR(value) (void*)(value)
 #define ERROR_I(value) (int)(value)
 #define ISERR(value) ((int)value < 0)
