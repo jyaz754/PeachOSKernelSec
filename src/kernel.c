@@ -176,6 +176,77 @@ void super_priv(int req_auth_lvl)
     }
 }
 
+void terminal_print_users(struct user print_user)
+{
+    terminal_writechar('U', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('e', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar('n', 0x0F);
+    terminal_writechar('a', 0x0F);
+    terminal_writechar('m', 0x0F);
+    terminal_writechar('e', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+
+    for (int i = 0; print_user.username[i]; i++)
+    {
+        terminal_writechar(print_user.username[i], 0x0F);
+    }
+
+    terminal_writechar('\n', 0x0F);
+
+    // Print password
+    terminal_writechar('P', 0x0F);
+    terminal_writechar('a', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('s', 0x0F);
+    terminal_writechar('w', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar('d', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+
+    for (int i = 0; print_user.password[i]; i++)
+    {
+        terminal_writechar(print_user.password[i], 0x0F);
+    }
+
+    terminal_writechar('\n', 0x0F);
+
+    // Print authorization
+    terminal_writechar('A', 0x0F);
+    terminal_writechar('u', 0x0F);
+    terminal_writechar('t', 0x0F);
+    terminal_writechar('h', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('r', 0x0F);
+    terminal_writechar('i', 0x0F);
+    terminal_writechar('z', 0x0F);
+    terminal_writechar('a', 0x0F);
+    terminal_writechar('t', 0x0F);
+    terminal_writechar('i', 0x0F);
+    terminal_writechar('o', 0x0F);
+    terminal_writechar('n', 0x0F);
+    terminal_writechar(':', 0x0F);
+    terminal_writechar(' ', 0x0F);
+
+    terminal_writechar(print_user.user_auth + '0', 0x0F);
+
+    terminal_writechar('\n', 0x0F);
+}
+
+void terminal_print_string(char* string)
+{
+    for (int i = 0; string[i] != '\0'; i++)
+    {
+        terminal_writechar(string[i], 0x0F);
+    }
+
+    terminal_writechar('\n', 0x0F);
+}
+
 void kernel_main()
 {
     usr_auth_level = 2; // make basic id to admin for loadup will change after initialization
@@ -342,9 +413,9 @@ void kernel_main()
     add_users("admin", "admin123", 2, &current_database);
 
     // Standard users
-    add_users("jsmith", "user123", 1, &current_database);
-    add_users("mwilson", "pass456", 2, &current_database);
-    add_users("tgreen", "pass789", 1, &current_database);
+    
+    add_users("mwilson", "pass456", 1, &current_database);
+    
 
     // Restricted users
     add_users("guest", "guest123", 0, &current_database);
@@ -367,63 +438,36 @@ void kernel_main()
     terminal_writechar(' ', 0x0F);
     terminal_writechar(user_count + '0', 0x0F);
     terminal_writechar('\n', 0x0F);
+    
 
+    terminal_writechar('\n', 0x0F);
     // Print username
-    terminal_writechar('U', 0x0F);
-    terminal_writechar('s', 0x0F);
-    terminal_writechar('e', 0x0F);
-    terminal_writechar('r', 0x0F);
-    terminal_writechar('n', 0x0F);
-    terminal_writechar('a', 0x0F);
-    terminal_writechar('m', 0x0F);
-    terminal_writechar('e', 0x0F);
-    terminal_writechar(':', 0x0F);
-    terminal_writechar(' ', 0x0F);
+    terminal_print_users(current_user);
 
-    for (int i = 0; current_user.username[i]; i++)
-    {
-        terminal_writechar(current_user.username[i], 0x0F);
-    }
+    add_users("tgreen", "pass789", 2, &current_database);
 
+    terminal_print_string("Add user: add_users(\"tgreen\", \"pass789\", 2, &current_database);");
+
+    change_user("tgreen", "pass789", current_database, &current_user);
+    terminal_print_users(current_user);
+
+
+    change_user("admin", "admin123", current_database, &current_user);
+
+    terminal_print_string("Change User admin with auth 2");
+
+    terminal_print_users(current_user);
+
+
+    add_users("jsmith", "user123", 2, &current_database);
+
+    terminal_print_string("Add user: add_users(\"jsmith\", \"user123\", 2, &current_database);");
+
+    terminal_print_string("Change User jsmith created during admin");
+
+    change_user("jsmith", "user123", current_database, &current_user);
+
+    terminal_print_users(current_user);
     terminal_writechar('\n', 0x0F);
 
-    // Print password
-    terminal_writechar('P', 0x0F);
-    terminal_writechar('a', 0x0F);
-    terminal_writechar('s', 0x0F);
-    terminal_writechar('s', 0x0F);
-    terminal_writechar('w', 0x0F);
-    terminal_writechar('o', 0x0F);
-    terminal_writechar('r', 0x0F);
-    terminal_writechar('d', 0x0F);
-    terminal_writechar(':', 0x0F);
-    terminal_writechar(' ', 0x0F);
-
-    for (int i = 0; current_user.password[i]; i++)
-    {
-        terminal_writechar(current_user.password[i], 0x0F);
-    }
-
-    terminal_writechar('\n', 0x0F);
-
-    // Print authorization
-    terminal_writechar('A', 0x0F);
-    terminal_writechar('u', 0x0F);
-    terminal_writechar('t', 0x0F);
-    terminal_writechar('h', 0x0F);
-    terminal_writechar('o', 0x0F);
-    terminal_writechar('r', 0x0F);
-    terminal_writechar('i', 0x0F);
-    terminal_writechar('z', 0x0F);
-    terminal_writechar('a', 0x0F);
-    terminal_writechar('t', 0x0F);
-    terminal_writechar('i', 0x0F);
-    terminal_writechar('o', 0x0F);
-    terminal_writechar('n', 0x0F);
-    terminal_writechar(':', 0x0F);
-    terminal_writechar(' ', 0x0F);
-
-    terminal_writechar(current_user.user_auth + '0', 0x0F);
-
-    terminal_writechar('\n', 0x0F);
 }
