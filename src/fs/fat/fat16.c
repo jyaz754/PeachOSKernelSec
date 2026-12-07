@@ -95,7 +95,7 @@ struct fat_item
         struct fat_directory *directory;
     };
 
-    uint8_t required_auth_level; // fat item for auth level here due to kernel item
+    unsigned allowed[3]; // fat item for auth level here due to kernel item
     // which makes access easier without hampering data collection
     FAT_ITEM_TYPE type;
 };
@@ -121,7 +121,7 @@ struct fat_private
 };
 
 int fat16_resolve(struct disk *disk);
-void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode, uint8_t auth_of_process);
+void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode);
 int fat16_read(struct disk *disk, void *descriptor, uint32_t size, uint32_t nmemb, char *out_ptr);
 int fat16_seek(void *private, uint32_t offset, FILE_SEEK_MODE seek_mode);
 int fat16_stat(struct disk* disk, void* private, struct file_stat* stat);
@@ -559,26 +559,20 @@ struct fat_item *fat16_new_fat_item_for_directory_item(struct disk *disk, struct
     }
     char temp_filename[13];
     fat16_get_full_relative_filename(item, temp_filename, sizeof(temp_filename));
-    f_item-> required_auth_level = 1; // ADDED for sec this tells that the default for new fat items are 0 / open
-    // basically a hardcode of permissions for files. It goes down from admin priv (secret) to user (regualr)
-    // and lastly hello which is normal priv
-    if (istrncmp(temp_filename, "SECRET.TXT", sizeof(temp_filename)) == 0)
-    {
-        f_item->required_auth_level = 2;
+    // Default deny; explicitly grant operations to each role.
+    if (istrncmp(temp_filename, "HELLO.TXT", 13) == 0) {
+        f_item->allowed[0] = SEC_READ;
+        f_item->allowed[1] = SEC_READ;
+        f_item->allowed[2] = SEC_READ;
+    } else if (istrncmp(temp_filename, "REGULAR.TXT", 13) == 0) {
+        f_item->allowed[1] = SEC_READ | SEC_WRITE;
+        f_item->allowed[2] = SEC_READ | SEC_WRITE;
+    } else if (istrncmp(temp_filename, "SECRET.TXT", 13) == 0) {
+        f_item->allowed[2] = SEC_READ;
+    } else if (istrncmp(temp_filename, "BLANK.BIN", 13) == 0) {
+        f_item->allowed[1] = SEC_READ | SEC_EXEC;
+        f_item->allowed[2] = SEC_READ | SEC_EXEC;
     }
-    if (istrncmp(temp_filename, "USERS.TXT", sizeof(temp_filename)) == 0)
-    {
-        f_item->required_auth_level = 2;
-    }
-    else if (istrncmp(temp_filename, "REGULAR.TXT", sizeof(temp_filename)) == 0)
-    {
-        f_item->required_auth_level = 1;
-    }
-    else if (istrncmp(temp_filename, "HELLO.TXT", sizeof(temp_filename)) == 0)
-    {
-        f_item->required_auth_level = 0;
-    }
-
     f_item->type = FAT_ITEM_TYPE_FILE;
     f_item->item = fat16_clone_directory_item(item, sizeof(struct fat_directory_item));
     return f_item;
@@ -629,12 +623,9 @@ out:
     return current_item;
 }
 
-void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode, uint8_t auth_of_process)
+void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode)
 {
-    if (mode != FILE_MODE_READ)
-    {
-        return ERROR(-ERDONLY);
-    }
+
     struct fat_file_descriptor *descriptor = 0;
     descriptor = kzalloc(sizeof(struct fat_file_descriptor));
     if (!descriptor)
@@ -645,10 +636,22 @@ void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode, uint
     descriptor->item = fat16_get_directory_entry(disk, path);
     if (!descriptor->item)
     {
+        kfree(descriptor);
         return ERROR(-EIO);
     }
-    if (auth_of_process < descriptor->item->required_auth_level) {
-        return ERROR(-EIO); // EIO temp for when i add new error
+    int role = get_auth_level();
+    unsigned need = mode == FILE_MODE_READ ? SEC_READ :
+                    mode == FILE_MODE_EXEC ? SEC_READ | SEC_EXEC : SEC_WRITE;
+    if (role < 0 || role > 2 || (descriptor->item->allowed[role] & need) != need ||
+        (security_permissions() & need) != need) {
+        fat16_fat_item_free(descriptor->item);
+        kfree(descriptor);
+        return ERROR(-EACCES);
+    }
+    if (mode == FILE_MODE_WRITE || mode == FILE_MODE_APPEND) {
+        fat16_fat_item_free(descriptor->item);
+        kfree(descriptor);
+        return ERROR(-ERDONLY);
     }
     descriptor->pos = 0;
     return descriptor;

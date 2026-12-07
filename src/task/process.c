@@ -9,20 +9,23 @@
 #include "memory/paging/paging.h"
 #include "kernel.h"
 // The current process that is running
-struct process* current_process = 0;
+
 
 static struct process* processes[PEACHOS_MAX_PROCESSES] = {};
 
 static void process_init(struct process* process)
 {
     memset(process, 0, sizeof(struct process));
-    process->authLvl = get_auth_level(); // on initialization of the process, set
+    process->authLvl = get_auth_level();
+    process->permissions = security_permissions() & (SEC_READ | SEC_WRITE | SEC_EXEC);
+    process->permission_ceiling = process->permissions; // on initialization of the process, set
     // default auth level to restricted / least authroity
 }
 
 struct process* process_current()
 {
-    return current_process;
+    struct task* task = task_current();
+    return task ? task->process : 0;
 }
 
 struct process* process_get(int process_id)
@@ -38,10 +41,10 @@ struct process* process_get(int process_id)
 static int process_load_binary(const char* filename, struct process* process)
 {
     int res = 0;
-    int fd = fopen(filename, "r", process->authLvl);
-    if (!fd)
+    int fd = fopen(filename, "x");
+    if (fd <= 0)
     {
-        res = -EIO;
+        res = fd;
         goto out;
     }
 
@@ -69,7 +72,7 @@ static int process_load_binary(const char* filename, struct process* process)
     process->size = stat.filesize;
 
 out:
-    fclose(fd);
+    if (fd > 0) fclose(fd);
     return res;
 }
 static int process_load_data(const char* filename, struct process* process)
@@ -82,7 +85,7 @@ static int process_load_data(const char* filename, struct process* process)
 int process_map_binary(struct process* process)
 {
     int res = 0;
-    paging_map_to(process->task->page_directory, (void*) PEACHOS_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address(process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
+    paging_map_to(process->task->page_directory, (void*) PEACHOS_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address(process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
     return res;
 }
 int process_map_memory(struct process* process)
@@ -129,10 +132,10 @@ int process_load_for_slot(const char* filename, struct process** process, int pr
 {
     int res = 0;
     struct task* task = 0;
-    struct process* _process;
+    struct process* _process = 0;
     void* program_stack_ptr = 0;
 
-    if (process_get(process_slot) != 0)
+    if (process_slot < 0 || process_slot >= PEACHOS_MAX_PROCESSES || process_get(process_slot) != 0)
     {
         res = -EISTKN;
         goto out;
@@ -165,9 +168,9 @@ int process_load_for_slot(const char* filename, struct process** process, int pr
 
     // Create a task
     task = task_new(_process);
-    if (ERROR_I(task) == 0)
+    if (!task || ISERR(task))
     {
-        res = ERROR_I(task);
+        res = task ? ERROR_I(task) : -ENOMEM;
         goto out;
     }
 

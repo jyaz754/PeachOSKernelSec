@@ -201,7 +201,7 @@ int task_init(struct task *task, struct process *process)
 {
     memset(task, 0, sizeof(struct task));
     // Map the entire 4GB address space to its self
-    task->page_directory = paging_new_4gb(PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
+    task->page_directory = paging_new_4gb(PAGING_IS_PRESENT);
     if (!task->page_directory)
     {
         return -EIO;

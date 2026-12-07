@@ -36,6 +36,11 @@ void terminal_putchar(int x, int y, char c, char colour)
 
 void terminal_writechar(char c, char colour)
 {
+    if (terminal_row >= VGA_HEIGHT) {
+        for (int i = 0; i < (VGA_HEIGHT-1)*VGA_WIDTH; i++) video_mem[i] = video_mem[i+VGA_WIDTH];
+        for (int i = (VGA_HEIGHT-1)*VGA_WIDTH; i < VGA_HEIGHT*VGA_WIDTH; i++) video_mem[i] = 0x0720;
+        terminal_row = VGA_HEIGHT-1;
+    }
     if (c == '\n')
     {
         terminal_row += 1;
@@ -102,78 +107,77 @@ struct gdt_structured gdt_structured[PEACHOS_TOTAL_GDT_SEGMENTS] = {
     {.base = (uint32_t)&tss, .limit=sizeof(tss), .type = 0xE9}      // TSS Segment
 };
 
-void load_users(struct user_database* current_database)
+static struct user current_user;
+static unsigned session_id = 1;
+unsigned security_session(void) { return session_id; }
+unsigned security_role_permissions(int role)
 {
-    int UserFile = fopen("0:/Users.txt", "r", 2);
-    if (UserFile != 0)
-    {
-        fread(current_database, sizeof(struct user_database), 1, UserFile);
-        fclose(UserFile);
-    }
-}
-// pretty useless becuase I cannot write to file in PeachOS, have to do outside of it. 
-
-void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users)
-{
-    if (current_users->user_count >= 10)
-    {
-        return;
-    }
-
-    struct user add_user = {0};
-    if (usr_auth_level < auth_level)
-    {
-        add_user.user_auth = usr_auth_level;
-    }
-    else {
-        add_user.user_auth = auth_level;
-    }
-    
-
-    strncpy(add_user.username, username, sizeof(add_user.username) - 1);
-    strncpy(add_user.password, user_password, sizeof(add_user.password) - 1);
-
-    int curr_user_count = current_users->user_count;
-
-    current_users->profile[curr_user_count] = add_user;
-
-    current_users->user_count++;
-}
-
-int change_user(char*username, char* user_password, struct user_database current_users, struct user* tmp_user)
-{
-    for (int i = 0; i < current_users.user_count; i++)
-    {
-        if (strncmp(username, current_users.profile[i].username, 10) == 0 && strncmp(user_password, current_users.profile[i].password, 20) == 0)
-        {
-            *tmp_user = current_users.profile[i];
-
-            usr_auth_level = tmp_user->user_auth;
-
-            return 1;
-        }
-    }
+    if (role == 0) return SEC_READ;
+    if (role == 1) return SEC_READ | SEC_WRITE | SEC_EXEC;
+    if (role == 2) return SEC_ALL;
     return 0;
 }
-struct user current_user = {0};
-
 int get_auth_level(void)
 {
-    return usr_auth_level;
+    struct process* p = process_current();
+    return p ? p->authLvl : usr_auth_level;
 }
-
-void super_priv(int req_auth_lvl)
+unsigned security_permissions(void)
 {
-    int temp_auth_lvl = current_user.user_auth;
-    struct process* curr_process = process_current();
-    if (req_auth_lvl > temp_auth_lvl)
-    {
-       curr_process->authLvl = 0;
+    struct process* p = process_current();
+    return p ? p->permissions : current_user.permissions;
+}
+void security_log(const char* action, const char* target, int result)
+{
+    print("[SEC] "); print(action); print(" "); print(target);
+    if (result == -EACCES) print(": Permission denied\n");
+    else if (result == -ERDONLY) print(": Read-only filesystem\n");
+    else if (result < 0) print(": Failed\n");
+    else print(": Allowed\n");
+}
+void add_users(char* username, char* password, int role, struct user_database* db)
+{
+    if (!(security_permissions() & SEC_MANAGE) || role < 0 || role > get_auth_level() ||
+        db->user_count >= 10 || strlen(username) >= 10 || strlen(password) >= 20) {
+        security_log("create", username, -EACCES); return;
     }
-    else 
-    {
-        curr_process->authLvl = req_auth_lvl;
+    for (int i = 0; i < db->user_count; i++)
+        if (strncmp(username, db->profile[i].username, 10) == 0) return;
+    struct user* u = &db->profile[db->user_count++];
+    memset(u, 0, sizeof(*u));
+    u->user_auth = role;
+    u->permissions = security_role_permissions(role) & security_permissions();
+    strncpy(u->username, username, 9);
+    strncpy(u->password, password, 19);
+    security_log("create", username, 0);
+}
+int change_user(char* username, char* password, struct user_database db, struct user* out)
+{
+    if (process_current()) return 0;
+    for (int i = 0; i < db.user_count; i++) {
+        if (strncmp(username, db.profile[i].username, 10) == 0 &&
+            strncmp(password, db.profile[i].password, 20) == 0) {
+            current_user = db.profile[i]; *out = current_user;
+            usr_auth_level = current_user.user_auth; session_id++;
+            security_log("login", username, 0); return 1;
+        }
     }
+    security_log("login", username, -EACCES); return 0;
+}
+void super_priv(int role)
+{
+    struct process* p = process_current();
+    if (!p || role < 0 || role > p->authLvl) {
+        security_log("privilege", "process", -EACCES); return;
+    }
+    p->authLvl = role;
+    p->permissions &= security_role_permissions(role);
+    security_log("privilege", "process", 0);
+}
+static void test_open(const char* path, const char* mode)
+{
+    int fd = fopen(path, mode);
+    if (fd > 0) fclose(fd);
 }
 
 void terminal_print_users(struct user print_user)
@@ -278,7 +282,7 @@ void kernel_main()
     tss_load(0x28);
 
     // Setup paging
-    kernel_chunk = paging_new_4gb(PAGING_IS_WRITEABLE | PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
+    kernel_chunk = paging_new_4gb(PAGING_IS_WRITEABLE | PAGING_IS_PRESENT);
     
     // Switch to kernel paging chunk
     paging_switch(kernel_chunk);
@@ -291,139 +295,30 @@ void kernel_main()
     
     // Initialize all the system keyboards
 
-    struct user_database current_database = {0};
-    load_users(&current_database); // loads all current users into user_database
-
-
     keyboard_init();
-    // COMMENTED OUT SO I COULD USE TERMINAL WRITECHAR
-    //struct process* process = 0;
-    //int res = process_load("0:/blank.bin", &process);
-    //if (res != PEACHOS_ALL_OK)
-    //{
-    //    panic("Failed to load blank.bin\n");
-    //}
-
-    //task_run_first_ever_task();
-    usr_auth_level = 2;
+    struct user_database db = {0};
+    current_user.permissions = SEC_ALL;
+    int demo = 1;
+    // basically just ability to change witch demo to use
 
 
-
-
-    /*
-    usr_auth_level = 0; // set userId to open access. 
-    void print_output_process(int varOut, char charname) {
-        if (varOut != 0) {
-            terminal_writechar(charname, 0x0F);
-            terminal_writechar(' ', 0x0F);
-            terminal_writechar('D', 0x0F);
-            terminal_writechar('E', 0x0F);
-            terminal_writechar('N', 0x0F);
-            terminal_writechar('I', 0x0F);
-            terminal_writechar('E', 0x0F);
-            terminal_writechar('D', 0x0F);
-            terminal_writechar('|', 0x8F);
-        }
-        else {
-            terminal_writechar(charname, 0x0F);
-            terminal_writechar(' ', 0x0F);
-            terminal_writechar('A', 0x0F);
-            terminal_writechar('L', 0x0F);
-            terminal_writechar('L', 0x0F);
-            terminal_writechar('O', 0x0F);
-            terminal_writechar('W', 0x0F);
-            terminal_writechar('E', 0x0F);
-            terminal_writechar('D', 0x0F);
-            terminal_writechar('|', 0x8F);
-        }
-        terminal_writechar('\n', 0x0F);
-    }
-    void print_output_open(int varOut, char charname) {
-        if (varOut == 0) {
-            terminal_writechar(charname, 0x0F);
-            terminal_writechar(' ', 0x0F);
-            terminal_writechar('D', 0x0F);
-            terminal_writechar('E', 0x0F);
-            terminal_writechar('N', 0x0F);
-            terminal_writechar('I', 0x0F);
-            terminal_writechar('E', 0x0F);
-            terminal_writechar('D', 0x0F);
-            terminal_writechar('|', 0x8F);
-        }
-        else {
-            terminal_writechar(charname, 0x0F);
-            terminal_writechar(' ', 0x0F);
-            terminal_writechar('A', 0x0F);
-            terminal_writechar('L', 0x0F);
-            terminal_writechar('L', 0x0F);
-            terminal_writechar('O', 0x0F);
-            terminal_writechar('W', 0x0F);
-            terminal_writechar('E', 0x0F);
-            terminal_writechar('D', 0x0F);
-            terminal_writechar('|', 0x8F);
-        }
-        terminal_writechar('\n', 0x0F);
-    }
-
-    struct process* test_process = 0;
-
-    int a = process_load("0:/blank.bin", &test_process);
-    int x = fopen("0:/secret.txt", "r", usr_auth_level);
-    int y = fopen("0:/regular.txt", "r", usr_auth_level);
-    int z = fopen("0:/hello.txt", "r", usr_auth_level);
-    terminal_writechar('\n', 0x0F);
-    terminal_writechar('0', 0x0F);
-    terminal_writechar('\n', 0x0F);
-    print_output_process(a, 'a');
-    print_output_open(x, 'x');
-    print_output_open(y, 'y');
-    print_output_open(z, 'z');
-    
-    usr_auth_level = 1;
-    a = process_load("0:/blank.bin", &test_process);
-    x = fopen("0:/secret.txt", "r", usr_auth_level);
-    y = fopen("0:/regular.txt", "r", usr_auth_level);
-    z = fopen("0:/hello.txt", "r", usr_auth_level);
-    terminal_writechar('\n', 0x0F);
-    terminal_writechar('1', 0x0F);
-    terminal_writechar('\n', 0x0F);
-    print_output_process(a, 'a');
-    print_output_open(x, 'x');
-    print_output_open(y, 'y');
-    print_output_open(z, 'z');
-
-    usr_auth_level = 2;
-    a = process_load("0:/blank.bin", &test_process);
-    x = fopen("0:/secret.txt", "r", usr_auth_level);
-    y = fopen("0:/regular.txt", "r", usr_auth_level);
-    z = fopen("0:/hello.txt", "r", usr_auth_level);
-    terminal_writechar('\n', 0x0F);
-    terminal_writechar('2', 0x0F);
-    terminal_writechar('\n', 0x0F);
-    print_output_process(a, 'a');
-    print_output_open(x, 'x');
-    print_output_open(y, 'y');
-    print_output_open(z, 'z');
-    
-
-    while(1) {}
-    */
-    // Administrator
-    usr_auth_level = 2;
-    add_users("admin", "admin123", 2, &current_database);
+    if (demo == 1)
+    {
+        usr_auth_level = 2;
+    add_users("admin", "admin123", 2, &db);
 
     // Standard users
     
-    add_users("mwilson", "pass456", 1, &current_database);
+    add_users("mwilson", "pass456", 1, &db);
     
 
     // Restricted users
-    add_users("guest", "guest123", 0, &current_database);
-    add_users("testuser", "test123", 0, &current_database);
+    add_users("guest", "guest123", 0, &db);
+    add_users("testuser", "test123", 0, &db);
     usr_auth_level = 1;
-    change_user("mwilson", "pass456", current_database, &current_user);
+    change_user("mwilson", "pass456", db, &current_user);
     //struct user current_user = current_user;
-    int user_count = current_database.user_count;
+    int user_count = db.user_count;
     terminal_writechar('U', 0x0F);
     terminal_writechar('s', 0x0F);
     terminal_writechar('e', 0x0F);
@@ -444,30 +339,62 @@ void kernel_main()
     // Print username
     terminal_print_users(current_user);
 
-    add_users("tgreen", "pass789", 2, &current_database);
+    add_users("tgreen", "pass789", 2, &db);
 
-    terminal_print_string("Add user: add_users(\"tgreen\", \"pass789\", 2, &current_database);");
+    terminal_print_string("Add user: add_users(\"tgreen\", \"pass789\", 2, &db);");
 
-    change_user("tgreen", "pass789", current_database, &current_user);
+    change_user("tgreen", "pass789", db, &current_user);
     terminal_print_users(current_user);
 
 
-    change_user("admin", "admin123", current_database, &current_user);
+    change_user("admin", "admin123", db, &current_user);
 
     terminal_print_string("Change User admin with auth 2");
 
     terminal_print_users(current_user);
 
 
-    add_users("jsmith", "user123", 2, &current_database);
+    add_users("jsmith", "user123", 2, &db);
 
-    terminal_print_string("Add user: add_users(\"jsmith\", \"user123\", 2, &current_database);");
+    terminal_print_string("Add user: add_users(\"jsmith\", \"user123\", 2, &db);");
 
     terminal_print_string("Change User jsmith created during admin");
 
-    change_user("jsmith", "user123", current_database, &current_user);
+    change_user("jsmith", "user123", db, &current_user);
 
     terminal_print_users(current_user);
     terminal_writechar('\n', 0x0F);
-
+    }
+    else
+    {
+    add_users("admin", "admin123", 2, &db);
+    add_users("mwilson", "pass456", 1, &db);
+    add_users("guest", "guest123", 0, &db);
+    // Individual account restriction: standard user does not need write access.
+    db.profile[1].permissions &= ~SEC_WRITE;
+    change_user("guest", "guest123", db, &current_user);
+    test_open("0:/hello.txt", "r");
+    test_open("0:/secret.txt", "r");
+    test_open("0:/blank.bin", "x");
+    add_users("badadmin", "test", 2, &db);
+    change_user("mwilson", "wrong", db, &current_user);
+    change_user("mwilson", "pass456", db, &current_user);
+    test_open("0:/regular.txt", "r");
+    test_open("0:/regular.txt", "w");
+    test_open("0:/blank.bin", "x");
+    change_user("admin", "admin123", db, &current_user);
+    test_open("0:/secret.txt", "r");
+    test_open("0:/regular.txt", "w");
+    struct process* demo = 0;
+    int result = process_load("0:/blank.bin", &demo);
+    security_log("load", "blank.bin", result);
+    if (result == 0) {
+        super_priv(0);
+        super_priv(2);
+        test_open("0:/secret.txt", "r");
+        test_open("0:/hello.txt", "r");
+    }
+    }
+    
+    while (1) {}
 }

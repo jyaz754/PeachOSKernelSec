@@ -7,6 +7,7 @@
 #include "fat/fat16.h"
 #include "status.h"
 #include "kernel.h"
+#include "task/process.h"
 //#include "process.h" // to access the current process to test authorization
 struct filesystem* filesystems[PEACHOS_MAX_FILESYSTEMS];
 struct file_descriptor* file_descriptors[PEACHOS_MAX_FILE_DESCRIPTORS];
@@ -82,14 +83,16 @@ static int file_new_descriptor(struct file_descriptor** desc_out)
 
 static struct file_descriptor* file_get_descriptor(int fd)
 {
-    if (fd <= 0 || fd >= PEACHOS_MAX_FILE_DESCRIPTORS)
+    if (fd <= 0 || fd > PEACHOS_MAX_FILE_DESCRIPTORS)
     {
         return 0;
     }
 
     // Descriptors start at 1
     int index = fd - 1;
-    return file_descriptors[index];
+    struct file_descriptor* desc = file_descriptors[index];
+    if (desc && (desc->owner != process_current() || desc->session != security_session())) return 0;
+    return desc;
 }
 
 struct filesystem* fs_resolve(struct disk* disk)
@@ -110,22 +113,23 @@ struct filesystem* fs_resolve(struct disk* disk)
 FILE_MODE file_get_mode_by_string(const char* str)
 {
     FILE_MODE mode = FILE_MODE_INVALID;
-    if (strncmp(str, "r", 1) == 0)
+    if (strncmp(str, "r", 2) == 0)
     {
         mode = FILE_MODE_READ;
     }
-    else if(strncmp(str, "w", 1) == 0)
+    else if(strncmp(str, "w", 2) == 0)
     {
         mode = FILE_MODE_WRITE;
     }
-    else if(strncmp(str, "a", 1) == 0)
+    else if(strncmp(str, "a", 2) == 0)
     {
         mode = FILE_MODE_APPEND;
     }
+    else if (strncmp(str, "x", 2) == 0) mode = FILE_MODE_EXEC;
     return mode;
 }
 
-int fopen(const char* filename, const char* mode_str, uint8_t process_auth_level)
+int fopen(const char* filename, const char* mode_str)
 {
     int res = 0;
     struct path_root* root_path = pathparser_parse(filename, NULL);
@@ -165,7 +169,7 @@ int fopen(const char* filename, const char* mode_str, uint8_t process_auth_level
     //struct process* curProcess = process_current();
     //uint8_t process_auth_level = curProcess -> authLvl; //gets the authLvl from the current process
     
-    void* descriptor_private_data = disk->filesystem->open(disk, root_path->first, mode, process_auth_level);
+    void* descriptor_private_data = disk->filesystem->open(disk, root_path->first, mode);
     if (ISERR(descriptor_private_data)) // send it in the open function in fat16.c
     {
         res = ERROR_I(descriptor_private_data);
@@ -176,18 +180,21 @@ int fopen(const char* filename, const char* mode_str, uint8_t process_auth_level
     res = file_new_descriptor(&desc);
     if (res < 0)
     {
+        disk->filesystem->close(descriptor_private_data);
         goto out;
     }
     
+    desc->mode = mode;
+    desc->owner = process_current();
+    desc->session = security_session();
     desc->filesystem = disk->filesystem;
     desc->private = descriptor_private_data;
     desc->disk = disk;
     res = desc->index;
 
 out:
-    // fopen shouldnt return negative values
-    if (res < 0)
-        res = 0;
+    if (root_path) pathparser_free(root_path);
+    security_log(mode_str, filename, res);
 
     return res;
 }
@@ -256,6 +263,7 @@ int fread(void* ptr, uint32_t size, uint32_t nmemb, int fd)
         goto out;
     }
 
+    if ((desc->mode != FILE_MODE_READ && desc->mode != FILE_MODE_EXEC) || !(security_permissions() & SEC_READ)) return -EACCES;
     res = desc->filesystem->read(desc->disk, desc->private, size, nmemb, (char*) ptr);
 out:
     return res;

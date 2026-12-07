@@ -26,6 +26,8 @@ struct process
     uint32_t size;
 
     uint8_t authLvl;
+    unsigned permissions;
+    unsigned permission_ceiling;
     
     
     struct keyboard_buffer

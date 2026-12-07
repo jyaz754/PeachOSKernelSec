@@ -1,6 +1,16 @@
 #ifndef KERNEL_H
 #define KERNEL_H
 
+#include <stdint.h>
+#define SEC_READ 1u
+#define SEC_WRITE 2u
+#define SEC_EXEC 4u
+#define SEC_MANAGE 8u
+#define SEC_ALL 15u
+unsigned security_permissions(void);
+unsigned security_session(void);
+unsigned security_role_permissions(int role);
+void security_log(const char* action, const char* target, int result);
 #define VGA_WIDTH 80
 #define VGA_HEIGHT 20
 
@@ -14,6 +24,7 @@ void kernel_registers();
 struct user
 {
     int user_auth;
+    unsigned permissions;
     char username[10];
     char password[20];
 };
@@ -23,7 +34,7 @@ struct user_database
     int user_count;
     struct user profile[10];
 };
-void load_users(struct user_database* current_users);
+
 // useless due to no write ability in PEACH OS so I added the writeto File to do that instead, 
 //run outside of PEACHOS so I could use libraries like <stdio.h>
 void add_users(char* username, char* user_password, int auth_level, struct user_database* current_users);
