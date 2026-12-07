@@ -31,6 +31,8 @@ first need to download qemu
 - make sure to be in root directory while doing these commands
 
 # How to run once installed
-- after every change do ./build.sh
-- then run: qemu-system-i386 -hda ./bin/os.bin
+- after every change do
+  - make clean
+  - ./build.sh
+  - then run: qemu-system-i386 -hda ./bin/os.bin
 
