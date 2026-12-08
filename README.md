@@ -9,6 +9,8 @@ PeachOS is a bare-bones operating system derived from repository https://github.
 - Filesystem permission checks
 - 3 basic file permissions (hard coded with examples)
 - example of the different file permission locks working with terminal output
+- user authority
+- user authority demo
 
 ## Example
 Format of the output for the example goes like 
@@ -18,6 +20,9 @@ Format of the output for the example goes like
 - Output of fopen on regular.txt (y)
 - Output of hello.txt (z)
 - Space between and switch user permission (then repeat_)
+- currently commented out but if set demo int to 0, can see updated file permission
+- also have user authority demo if demo int set to 1
+
 
 ## How to Use
 first need to download qemu
