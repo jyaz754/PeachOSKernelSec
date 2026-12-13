@@ -26,7 +26,7 @@ struct user
     int user_auth;
     unsigned permissions;
     char username[10];
-    char password[20];
+    uint8_t hashed_password[32]; // changed to uint because of hash
 };
 
 struct user_database

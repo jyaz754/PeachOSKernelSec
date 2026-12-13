@@ -19,6 +19,7 @@
 #include "config.h"
 #include "status.h"
 #include "string/string.h"
+#include "hash/sha256.h"
 uint16_t* video_mem = 0;
 uint16_t terminal_row = 0;
 uint16_t terminal_col = 0;
@@ -138,9 +139,9 @@ void security_log(const char* action, const char* target, int result)
 void add_users(char* username, char* password, int role, struct user_database* db)
 {
     if (!(security_permissions() & SEC_MANAGE) || role < 0 || role > get_auth_level() ||
-        db->user_count >= 10 || strlen(username) >= 10 || strlen(password) >= 20) {
+        db->user_count >= 10 || strlen(username) >= 10 || strlen(password) >= 32) {
         security_log("create", username, -EACCES); return;
-    }
+    } // hashing can handle up to 55 bytes but have 32 just to be safe
     for (int i = 0; i < db->user_count; i++)
         if (strncmp(username, db->profile[i].username, 10) == 0) return;
     struct user* u = &db->profile[db->user_count++];
@@ -148,15 +149,18 @@ void add_users(char* username, char* password, int role, struct user_database* d
     u->user_auth = role;
     u->permissions = security_role_permissions(role) & security_permissions();
     strncpy(u->username, username, 9);
-    strncpy(u->password, password, 19);
+    sha256((const uint8_t*)password, strlen(password), u->hashed_password);
+    //strncpy(u->password, password, 31);
     security_log("create", username, 0);
 }
 int change_user(char* username, char* password, struct user_database db, struct user* out)
 {
     if (process_current()) return 0;
     for (int i = 0; i < db.user_count; i++) {
+        uint8_t attempt_hashed_password[32];
+        sha256((const uint8_t*)password, strlen(password), attempt_hashed_password);
         if (strncmp(username, db.profile[i].username, 10) == 0 &&
-            strncmp(password, db.profile[i].password, 20) == 0) {
+            memcmp(attempt_hashed_password, db.profile[i].hashed_password, 32) == 0) {
             current_user = db.profile[i]; *out = current_user;
             usr_auth_level = current_user.user_auth; session_id++;
             security_log("login", username, 0); return 1;
@@ -212,9 +216,18 @@ void terminal_print_users(struct user print_user)
     terminal_writechar(':', 0x0F);
     terminal_writechar(' ', 0x0F);
 
-    for (int i = 0; print_user.password[i]; i++)
+    static const char hex[] = "0123456789abcdef"; //creates lookup table for hex to compare so i could get
+    //string output
+    for (int i = 0; i < 32; i++)
     {
-        terminal_writechar(print_user.password[i], 0x0F);
+        terminal_writechar(hex[print_user.hashed_password[i] >> 4], 0x0F);
+        //shifts hash bits 4 to the right so we could get it into groups of 4 bits instead of 8
+        //gets that 4 bit when when put into hex[..] it translates to an int from that 4 bits to go into the 
+        //correct hex place
+        terminal_writechar(hex[print_user.hashed_password[i] & 0x0F], 0x0F);
+        //does same thing but gets last 4 bits bit instead of shifting bits to the right, we just add the mask
+        //to get rid of  the right part becuase as explained prior 0xFF is 00001111 so when adding each bit no 
+        // matter what that first 4 bits will be zero. 
     }
 
     terminal_writechar('\n', 0x0F);
