@@ -25,6 +25,7 @@ uint16_t terminal_row = 0;
 uint16_t terminal_col = 0;
 
 static int usr_auth_level = 2;
+static int fail_count = 0; // int to count the number of failed tried for the change user
 uint16_t terminal_make_char(char c, char colour)
 {
     return (colour << 8) | c;
@@ -156,16 +157,22 @@ void add_users(char* username, char* password, int role, struct user_database* d
 int change_user(char* username, char* password, struct user_database db, struct user* out)
 {
     if (process_current()) return 0;
+    uint8_t attempt_hashed_password[32];
+    sha256((const uint8_t*)password, strlen(password), attempt_hashed_password);
+    if (fail_count >= 3)
+    {
+        security_log("login", username, -EACCES);
+        return 0;
+    }
     for (int i = 0; i < db.user_count; i++) {
-        uint8_t attempt_hashed_password[32];
-        sha256((const uint8_t*)password, strlen(password), attempt_hashed_password);
         if (strncmp(username, db.profile[i].username, 10) == 0 &&
-            memcmp(attempt_hashed_password, db.profile[i].hashed_password, 32) == 0) {
+            memcmp(attempt_hashed_password, db.profile[i].hashed_password, 32) == 0 && fail_count < 3) {
             current_user = db.profile[i]; *out = current_user;
             usr_auth_level = current_user.user_auth; session_id++;
             security_log("login", username, 0); return 1;
         }
     }
+    fail_count++;
     security_log("login", username, -EACCES); return 0;
 }
 void super_priv(int role)
@@ -307,7 +314,7 @@ void kernel_main()
     isr80h_register_commands();
     
     // Initialize all the system keyboards
-
+    fail_count = 0;
     keyboard_init();
     struct user_database db = {0};
     current_user.permissions = SEC_ALL;
@@ -347,6 +354,10 @@ void kernel_main()
     terminal_writechar(user_count + '0', 0x0F);
     terminal_writechar('\n', 0x0F);
     
+    // this is for the security logging and fail count stuff
+    terminal_print_string("Fail_count: ");
+    terminal_writechar(fail_count + '0', 0x0F);
+    terminal_writechar('\n', 0x0F);
 
     terminal_writechar('\n', 0x0F);
     // Print username
@@ -377,6 +388,23 @@ void kernel_main()
 
     terminal_print_users(current_user);
     terminal_writechar('\n', 0x0F);
+    terminal_print_string("change user: change_user(\"jsmith\", \"aaaaa\", 2, &db); 3 times");
+    change_user("jsmith", "aaaaaa", db, &current_user);
+    terminal_print_string("Fail_count: ");
+    terminal_writechar(fail_count + '0', 0x0F);
+    terminal_writechar('\n', 0x0F);
+    change_user("jsmith", "aaaaaa", db, &current_user);
+    terminal_print_string("Fail_count: ");
+    terminal_writechar(fail_count + '0', 0x0F);
+    terminal_writechar('\n', 0x0F);
+    change_user("jsmith", "aaaaaa", db, &current_user);
+    terminal_print_string("Fail_count: ");
+    terminal_writechar(fail_count + '0', 0x0F);
+    terminal_writechar('\n', 0x0F);
+    terminal_print_string("change user: change_user(\"jsmith\", \"user123\", 2, &db);");
+    change_user("jsmith", "user123", db, &current_user);
+
+
     }
     else
     {
