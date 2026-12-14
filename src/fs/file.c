@@ -11,6 +11,77 @@
 //#include "process.h" // to access the current process to test authorization
 struct filesystem* filesystems[PEACHOS_MAX_FILESYSTEMS];
 struct file_descriptor* file_descriptors[PEACHOS_MAX_FILE_DESCRIPTORS];
+/* Root-directory FAT16 policy table. Unknown files are denied. */
+static struct file_policy {
+    const char* name;
+    char owner[10];
+    unsigned owner_mask;
+    unsigned other_mask;
+} policies[] = {
+    {"hello.txt", "admin", SEC_READ, SEC_READ},
+    {"regular.txt", "mwilson", SEC_READ | SEC_WRITE, 0},
+    {"secret.txt", "admin", SEC_READ, 0},
+    {"blank.bin", "mwilson", SEC_READ | SEC_EXEC, SEC_READ | SEC_EXEC}
+};
+static struct file_policy* policy_find(int drive, const char* name)
+{
+    if (drive != 0 || !name) return 0;
+    for (unsigned i = 0; i < sizeof(policies)/sizeof(policies[0]); i++)
+        if (istrncmp(name, policies[i].name, 13) == 0) return &policies[i];
+    return 0;
+}
+static int policy_owner(struct file_policy* p)
+{
+    return strncmp(security_username(), p->owner, 10) == 0;
+}
+int file_policy_allows(int drive, const char* name, FILE_MODE mode)
+{
+    struct file_policy* p = policy_find(drive, name);
+    unsigned need;
+    if (mode == FILE_MODE_READ) need = SEC_READ;
+    else if (mode == FILE_MODE_EXEC) need = SEC_READ | SEC_EXEC;
+    else if (mode == FILE_MODE_WRITE || mode == FILE_MODE_APPEND) need = SEC_WRITE;
+    else return 0;
+    if (!p || !security_username()[0]) return 0;
+    unsigned allowed = policy_owner(p) ? p->owner_mask : p->other_mask;
+    return (allowed & need) == need && (security_permissions() & need) == need;
+}
+int file_chmod(const char* filename, unsigned owner_mask, unsigned other_mask)
+{
+    int res = -EACCES;
+    struct path_root* root = pathparser_parse(filename, 0);
+    if (root && root->first && !root->first->next &&
+        !( (owner_mask | other_mask) & ~SEC_FILE_MASK)) {
+        struct file_policy* p = policy_find(root->drive_no, root->first->part);
+        if (p && policy_owner(p) && (security_permissions() & SEC_CHMOD)) {
+            p->owner_mask = owner_mask;
+            p->other_mask = other_mask;
+            res = 0;
+        }
+    }
+    if (root) pathparser_free(root);
+    security_log("chmod", filename, res);
+    return res;
+}
+int file_chown(const char* filename, const char* owner)
+{
+    int res = -EACCES;
+    struct path_root* root = pathparser_parse(filename, 0);
+    if (root && root->first && !root->first->next && owner && owner[0] && strnlen(owner, 10) < 10 && security_user_exists(owner)) {
+        struct file_policy* p = policy_find(root->drive_no, root->first->part);
+        if (p && policy_owner(p) && (security_permissions() & SEC_CHMOD)) {
+            strncpy(p->owner, owner, sizeof(p->owner));
+            res = 0;
+        }
+    }
+    if (root) pathparser_free(root);
+    security_log("chown", filename, res);
+    return res;
+}
+static int descriptor_authorized(struct file_descriptor* desc)
+{
+    return file_policy_allows(desc->disk->id, desc->policy_name, desc->mode);
+}
 static struct filesystem** fs_get_free_filesystem()
 {
     int i = 0;
@@ -61,6 +132,15 @@ static void file_free_descriptor(struct file_descriptor* desc)
     kfree(desc);
 }
 
+void file_close_session(unsigned session)
+{
+    for (int i = 0; i < PEACHOS_MAX_FILE_DESCRIPTORS; i++) {
+        struct file_descriptor* d = file_descriptors[i];
+        if (d && d->session == session && d->filesystem->close(d->private) == 0)
+            file_free_descriptor(d);
+    }
+}
+
 static int file_new_descriptor(struct file_descriptor** desc_out)
 {
     int res = -ENOMEM;
@@ -69,6 +149,7 @@ static int file_new_descriptor(struct file_descriptor** desc_out)
         if (file_descriptors[i] == 0)
         {
             struct file_descriptor* desc = kzalloc(sizeof(struct file_descriptor));
+            if (!desc) return -ENOMEM;
             // Descriptors start at 1
             desc->index = i + 1;
             file_descriptors[i] = desc;
@@ -184,6 +265,7 @@ int fopen(const char* filename, const char* mode_str)
         goto out;
     }
     
+    strncpy(desc->policy_name, root_path->first->part, sizeof(desc->policy_name));
     desc->mode = mode;
     desc->owner = process_current();
     desc->session = security_session();
@@ -209,6 +291,7 @@ int fstat(int fd, struct file_stat* stat)
         goto out;
     }
 
+    if (!descriptor_authorized(desc)) return -EACCES;
     res = desc->filesystem->stat(desc->disk, desc->private, stat);
 out:
     return res;
@@ -243,6 +326,7 @@ int fseek(int fd, int offset, FILE_SEEK_MODE whence)
         goto out;
     }
 
+    if (!descriptor_authorized(desc)) return -EACCES;
     res = desc->filesystem->seek(desc->private, offset, whence);
 out:
     return res;
@@ -263,7 +347,7 @@ int fread(void* ptr, uint32_t size, uint32_t nmemb, int fd)
         goto out;
     }
 
-    if ((desc->mode != FILE_MODE_READ && desc->mode != FILE_MODE_EXEC) || !(security_permissions() & SEC_READ)) return -EACCES;
+    if ((desc->mode != FILE_MODE_READ && desc->mode != FILE_MODE_EXEC) || !descriptor_authorized(desc)) return -EACCES;
     res = desc->filesystem->read(desc->disk, desc->private, size, nmemb, (char*) ptr);
 out:
     return res;

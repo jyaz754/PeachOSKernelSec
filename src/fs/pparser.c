@@ -100,7 +100,7 @@ struct path_root* pathparser_parse(const char* path, const char* current_directo
     const char* tmp_path = path;
     struct path_root* path_root = 0;
 
-    if (strlen(path) > PEACHOS_MAX_PATH)
+    if (strlen(path) >= PEACHOS_MAX_PATH)
     {
         goto out;
     }

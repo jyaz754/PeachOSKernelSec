@@ -95,7 +95,7 @@ struct fat_item
         struct fat_directory *directory;
     };
 
-    unsigned allowed[3]; // fat item for auth level here due to kernel item
+
     // which makes access easier without hampering data collection
     FAT_ITEM_TYPE type;
 };
@@ -557,22 +557,6 @@ struct fat_item *fat16_new_fat_item_for_directory_item(struct disk *disk, struct
     {
         return 0;
     }
-    char temp_filename[13];
-    fat16_get_full_relative_filename(item, temp_filename, sizeof(temp_filename));
-    // Default deny; explicitly grant operations to each role.
-    if (istrncmp(temp_filename, "HELLO.TXT", 13) == 0) {
-        f_item->allowed[0] = SEC_READ;
-        f_item->allowed[1] = SEC_READ;
-        f_item->allowed[2] = SEC_READ;
-    } else if (istrncmp(temp_filename, "REGULAR.TXT", 13) == 0) {
-        f_item->allowed[1] = SEC_READ | SEC_WRITE;
-        f_item->allowed[2] = SEC_READ | SEC_WRITE;
-    } else if (istrncmp(temp_filename, "SECRET.TXT", 13) == 0) {
-        f_item->allowed[2] = SEC_READ;
-    } else if (istrncmp(temp_filename, "BLANK.BIN", 13) == 0) {
-        f_item->allowed[1] = SEC_READ | SEC_EXEC;
-        f_item->allowed[2] = SEC_READ | SEC_EXEC;
-    }
     f_item->type = FAT_ITEM_TYPE_FILE;
     f_item->item = fat16_clone_directory_item(item, sizeof(struct fat_directory_item));
     return f_item;
@@ -639,11 +623,7 @@ void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode)
         kfree(descriptor);
         return ERROR(-EIO);
     }
-    int role = get_auth_level();
-    unsigned need = mode == FILE_MODE_READ ? SEC_READ :
-                    mode == FILE_MODE_EXEC ? SEC_READ | SEC_EXEC : SEC_WRITE;
-    if (role < 0 || role > 2 || (descriptor->item->allowed[role] & need) != need ||
-        (security_permissions() & need) != need) {
+    if (path->next || !file_policy_allows(disk->id, path->part, mode)) {
         fat16_fat_item_free(descriptor->item);
         kfree(descriptor);
         return ERROR(-EACCES);

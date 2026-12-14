@@ -25,7 +25,8 @@ uint16_t terminal_row = 0;
 uint16_t terminal_col = 0;
 
 static int usr_auth_level = 2;
-static int fail_count = 0; // int to count the number of failed tried for the change user
+static int fail_count = 0;
+static unsigned login_failures[10]; // int to count the number of failed tried for the change user
 uint16_t terminal_make_char(char c, char colour)
 {
     return (colour << 8) | c;
@@ -110,24 +111,82 @@ struct gdt_structured gdt_structured[PEACHOS_TOTAL_GDT_SEGMENTS] = {
 };
 
 static struct user current_user;
+static char known_users[10][10];
+int security_user_exists(const char* name)
+{
+    for (int i = 0; i < 10; i++) if (known_users[i][0] && strncmp(name, known_users[i], 10) == 0) return 1;
+    return 0;
+}
 static unsigned session_id = 1;
 unsigned security_session(void) { return session_id; }
+struct process_credentials {
+    struct process* process;
+    int role;
+    unsigned permissions;
+    unsigned ceiling;
+    char username[10];
+};
+static struct process_credentials credentials[PEACHOS_MAX_PROCESSES];
+static struct process_credentials* credentials_for(struct process* p)
+{
+    if (!p) return 0;
+    for (int i = 0; i < PEACHOS_MAX_PROCESSES; i++)
+        if (credentials[i].process == p) return &credentials[i];
+    return 0;
+}
 unsigned security_role_permissions(int role)
 {
-    if (role == 0) return SEC_READ;
-    if (role == 1) return SEC_READ | SEC_WRITE | SEC_EXEC;
+    if (role == 0) return SEC_READ | SEC_DROP;
+    if (role == 1) return SEC_FILE_MASK | SEC_CHMOD | SEC_DROP;
     if (role == 2) return SEC_ALL;
     return 0;
 }
 int get_auth_level(void)
 {
     struct process* p = process_current();
-    return p ? p->authLvl : usr_auth_level;
+    struct process_credentials* c = credentials_for(p);
+    return p ? (c ? c->role : -1) : usr_auth_level;
 }
 unsigned security_permissions(void)
 {
     struct process* p = process_current();
-    return p ? p->permissions : current_user.permissions;
+    struct process_credentials* c = credentials_for(p);
+    return p ? (c ? c->permissions & c->ceiling & security_role_permissions(c->role) : 0)
+             : current_user.permissions & security_role_permissions(usr_auth_level);
+}
+const char* security_username(void)
+{
+    struct process* p = process_current();
+    struct process_credentials* c = credentials_for(p);
+    return p ? (c ? c->username : "") : current_user.username;
+}
+int security_process_init(struct process* p)
+{
+    if (!p || credentials_for(p)) return -EACCES;
+    for (int i = 0; i < PEACHOS_MAX_PROCESSES; i++) {
+        if (credentials[i].process) continue;
+        credentials[i].role = get_auth_level();
+        credentials[i].permissions = security_permissions() & (SEC_FILE_MASK | SEC_DROP);
+        credentials[i].ceiling = credentials[i].permissions;
+        strncpy(credentials[i].username, security_username(), 10);
+        credentials[i].process = p;
+        return 0;
+    }
+    return -ENOMEM;
+}
+void security_process_forget(struct process* p)
+{
+    struct process_credentials* c = credentials_for(p);
+    if (c) memset(c, 0, sizeof(*c));
+}
+int security_drop_permissions(unsigned mask)
+{
+    struct process_credentials* c = credentials_for(process_current());
+    if (!(security_permissions() & SEC_DROP) || (mask & ~SEC_ALL)) return -EACCES;
+    if (c) c->permissions &= ~mask;
+    else if (!process_current()) current_user.permissions &= ~mask;
+    else return -EACCES;
+    return 0;
 }
 void security_log(const char* action, const char* target, int result)
 {
@@ -150,39 +209,44 @@ void add_users(char* username, char* password, int role, struct user_database* d
     u->user_auth = role;
     u->permissions = security_role_permissions(role) & security_permissions();
     strncpy(u->username, username, 9);
+    strncpy(known_users[db->user_count - 1], username, 10);
     sha256((const uint8_t*)password, strlen(password), u->hashed_password);
     //strncpy(u->password, password, 31);
     security_log("create", username, 0);
 }
 int change_user(char* username, char* password, struct user_database db, struct user* out)
 {
-    if (process_current()) return 0;
-    uint8_t attempt_hashed_password[32];
-    sha256((const uint8_t*)password, strlen(password), attempt_hashed_password);
-    if (fail_count >= 3)
-    {
-        security_log("login", username, -EACCES);
-        return 0;
-    }
+    if (process_current() || !username || !password || !out || db.user_count < 0 || db.user_count > 10) return 0;
     for (int i = 0; i < db.user_count; i++) {
-        if (strncmp(username, db.profile[i].username, 10) == 0 &&
-            memcmp(attempt_hashed_password, db.profile[i].hashed_password, 32) == 0 && fail_count < 3) {
-            current_user = db.profile[i]; *out = current_user;
-            usr_auth_level = current_user.user_auth; session_id++;
-            security_log("login", username, 0); return 1;
+        if (strncmp(username, db.profile[i].username, 10) != 0) continue;
+        if (login_failures[i] < 3 && strnlen(password, 32) < 32) {
+            uint8_t hash[32];
+            sha256((const uint8_t*)password, strlen(password), hash);
+            unsigned diff = 0;
+            for (int j = 0; j < 32; j++) diff |= hash[j] ^ db.profile[i].hashed_password[j];
+            if (!diff) {
+                file_close_session(session_id);
+                current_user = db.profile[i]; *out = current_user;
+                usr_auth_level = current_user.user_auth; session_id++;
+                login_failures[i] = 0; fail_count = 0;
+                security_log("login", username, 0); return 1;
+            }
         }
+        if (login_failures[i] < 3) login_failures[i]++;
+        fail_count = login_failures[i];
+        break;
     }
-    fail_count++;
     security_log("login", username, -EACCES); return 0;
 }
+
 void super_priv(int role)
 {
-    struct process* p = process_current();
-    if (!p || role < 0 || role > p->authLvl) {
+    struct process_credentials* c = credentials_for(process_current());
+    if (!c || !(security_permissions() & SEC_DROP) || role < 0 || role > c->role) {
         security_log("privilege", "process", -EACCES); return;
     }
-    p->authLvl = role;
-    p->permissions &= security_role_permissions(role);
+    c->role = role;
+    c->permissions &= security_role_permissions(role);
     security_log("privilege", "process", 0);
 }
 static void test_open(const char* path, const char* mode)
@@ -207,34 +271,6 @@ void terminal_print_users(struct user print_user)
     for (int i = 0; print_user.username[i]; i++)
     {
         terminal_writechar(print_user.username[i], 0x0F);
-    }
-
-    terminal_writechar('\n', 0x0F);
-
-    // Print password
-    terminal_writechar('P', 0x0F);
-    terminal_writechar('a', 0x0F);
-    terminal_writechar('s', 0x0F);
-    terminal_writechar('s', 0x0F);
-    terminal_writechar('w', 0x0F);
-    terminal_writechar('o', 0x0F);
-    terminal_writechar('r', 0x0F);
-    terminal_writechar('d', 0x0F);
-    terminal_writechar(':', 0x0F);
-    terminal_writechar(' ', 0x0F);
-
-    static const char hex[] = "0123456789abcdef"; //creates lookup table for hex to compare so i could get
-    //string output
-    for (int i = 0; i < 32; i++)
-    {
-        terminal_writechar(hex[print_user.hashed_password[i] >> 4], 0x0F);
-        //shifts hash bits 4 to the right so we could get it into groups of 4 bits instead of 8
-        //gets that 4 bit when when put into hex[..] it translates to an int from that 4 bits to go into the 
-        //correct hex place
-        terminal_writechar(hex[print_user.hashed_password[i] & 0x0F], 0x0F);
-        //does same thing but gets last 4 bits bit instead of shifting bits to the right, we just add the mask
-        //to get rid of  the right part becuase as explained prior 0xFF is 00001111 so when adding each bit no 
-        // matter what that first 4 bits will be zero. 
     }
 
     terminal_writechar('\n', 0x0F);
@@ -335,7 +371,19 @@ void kernel_main()
     // Restricted users
     add_users("guest", "guest123", 0, &db);
     add_users("testuser", "test123", 0, &db);
-    usr_auth_level = 1;
+    change_user("mwilson", "pass456", db, &current_user);
+    // File ownership and runtime permission tests.
+    int policy_fd = fopen("0:/regular.txt", "r");
+    file_chmod("0:/regular.txt", SEC_WRITE, 0);
+    if (policy_fd > 0) {
+        struct file_stat policy_stat;
+        security_log("revoked descriptor", "regular.txt", fstat(policy_fd, &policy_stat));
+        fclose(policy_fd);
+    }
+    file_chmod("0:/regular.txt", SEC_READ | SEC_WRITE, 0);
+    change_user("admin", "admin123", db, &current_user);
+    test_open("0:/regular.txt", "r");
+    file_chmod("0:/regular.txt", SEC_READ, SEC_READ);
     change_user("mwilson", "pass456", db, &current_user);
     //struct user current_user = current_user;
     int user_count = db.user_count;
@@ -430,11 +478,34 @@ void kernel_main()
     int result = process_load("0:/blank.bin", &demo);
     security_log("load", "blank.bin", result);
     if (result == 0) {
+        int exec_fd = fopen("0:/blank.bin", "x");
         super_priv(0);
+        if (exec_fd > 0) {
+            struct file_stat revoked_stat;
+            security_log("privilege revoked descriptor", "blank.bin", fstat(exec_fd, &revoked_stat));
+            fclose(exec_fd);
+        }
         super_priv(2);
         test_open("0:/secret.txt", "r");
         test_open("0:/hello.txt", "r");
     }
+    }
+    if (!process_current()) {
+        change_user("admin", "admin123", db, &current_user);
+        struct process* test = 0;
+        int result = process_load("0:/blank.bin", &test);
+        security_log("load", "blank.bin", result);
+        if (result == 0) {
+            int fd = fopen("0:/blank.bin", "x");
+            security_drop_permissions(SEC_EXEC);
+            if (fd > 0) {
+                struct file_stat st;
+                security_log("privilege revoked descriptor", "blank.bin", fstat(fd, &st));
+                fclose(fd);
+            }
+            super_priv(0);
+            super_priv(2);
+        }
     }
     
     while (1) {}

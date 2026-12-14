@@ -6,9 +6,18 @@
 #define SEC_WRITE 2u
 #define SEC_EXEC 4u
 #define SEC_MANAGE 8u
-#define SEC_ALL 15u
+#define SEC_CHMOD 16u
+#define SEC_DROP 32u
+#define SEC_FILE_MASK (SEC_READ | SEC_WRITE | SEC_EXEC)
+#define SEC_ALL (SEC_FILE_MASK | SEC_MANAGE | SEC_CHMOD | SEC_DROP)
+struct process;
+int security_process_init(struct process* p);
+void security_process_forget(struct process* p);
+const char* security_username(void);
+int security_drop_permissions(unsigned mask);
 unsigned security_permissions(void);
 unsigned security_session(void);
+int security_user_exists(const char* name);
 unsigned security_role_permissions(int role);
 void security_log(const char* action, const char* target, int result);
 #define VGA_WIDTH 80

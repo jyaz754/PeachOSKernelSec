@@ -25,9 +25,7 @@ struct process
     // The size of the data pointed to by "ptr"
     uint32_t size;
 
-    uint8_t authLvl;
-    unsigned permissions;
-    unsigned permission_ceiling;
+    /* Credentials are maintained privately by kernel.c. */
     
     
     struct keyboard_buffer

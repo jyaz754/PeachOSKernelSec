@@ -16,10 +16,7 @@ static struct process* processes[PEACHOS_MAX_PROCESSES] = {};
 static void process_init(struct process* process)
 {
     memset(process, 0, sizeof(struct process));
-    process->authLvl = get_auth_level();
-    process->permissions = security_permissions() & (SEC_READ | SEC_WRITE | SEC_EXEC);
-    process->permission_ceiling = process->permissions; // on initialization of the process, set
-    // default auth level to restricted / least authroity
+
 }
 
 struct process* process_current()
@@ -64,6 +61,7 @@ static int process_load_binary(const char* filename, struct process* process)
 
     if (fread(program_data_ptr, stat.filesize, 1, fd) != 1)
     {
+        kfree(program_data_ptr);
         res = -EIO;
         goto out;
     }
@@ -85,7 +83,7 @@ static int process_load_data(const char* filename, struct process* process)
 int process_map_binary(struct process* process)
 {
     int res = 0;
-    paging_map_to(process->task->page_directory, (void*) PEACHOS_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address(process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
+    res = paging_map_to(process->task->page_directory, (void*) PEACHOS_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address(process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
     return res;
 }
 int process_map_memory(struct process* process)
@@ -97,7 +95,7 @@ int process_map_memory(struct process* process)
         goto out;
     }
 
-    paging_map_to(process->task->page_directory, (void*)PEACHOS_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address(process->stack+PEACHOS_USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
+    res = paging_map_to(process->task->page_directory, (void*)PEACHOS_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address(process->stack+PEACHOS_USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
 out:
     return res;
 }
@@ -149,6 +147,8 @@ int process_load_for_slot(const char* filename, struct process** process, int pr
     }
 
     process_init(_process);
+    res = security_process_init(_process);
+    if (res < 0) goto out;
     res = process_load_data(filename, _process);
     if (res < 0)
     {
@@ -195,7 +195,12 @@ out:
             task_free(_process->task);
         }
 
-       // Free the process data
+        if (_process) {
+            security_process_forget(_process);
+            if (_process->ptr) kfree(_process->ptr);
+            if (program_stack_ptr) kfree(program_stack_ptr);
+            kfree(_process);
+        }
     }
     return res;
 }

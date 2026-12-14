@@ -53,7 +53,10 @@ struct task *task_new(struct process *process)
 out:
     if (ISERR(res))
     {
-        task_free(task);
+        if (task) {
+            if (task->page_directory) paging_free_4gb(task->page_directory);
+            kfree(task);
+        }
         return ERROR(res);
     }
 
@@ -89,7 +92,7 @@ static void task_list_remove(struct task *task)
 
     if (task == current_task)
     {
-        current_task = task_get_next();
+        current_task = task->next ? task->next : task_head;
     }
 }
 

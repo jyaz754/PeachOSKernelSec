@@ -169,25 +169,21 @@ void sha256(const uint8_t* input, size_t length, uint8_t* output)
 
     uint8_t block[64];
 
-    for (int message = 0; message < length; message++)
-    {
-        block[message] = input[message];
+    size_t offset = 0;
+    while (length - offset >= 64) {
+        sha256_transform(state, input + offset);
+        offset += 64;
     }
-
-    block[length] = 0x80;
-
-    for (int padding = length + 1; padding < 56; padding++)
-    {
-        block[padding] = 0x00;
+    size_t remaining = length - offset;
+    for (size_t i = 0; i < 64; i++) block[i] = 0;
+    for (size_t i = 0; i < remaining; i++) block[i] = input[offset + i];
+    block[remaining] = 0x80;
+    if (remaining >= 56) {
+        sha256_transform(state, block);
+        for (size_t i = 0; i < 64; i++) block[i] = 0;
     }
-    uint64_t bit_message_length = (uint64_t)length * 8;
-    for (int i = 0; i < 8; i++)
-    {
-        block[56 + i] = (bit_message_length >> (56 - (i * 8))) & 0xFF; //that 0xFF is so that the
-        // higher 1 digits get cut off so 0xFF is 00000000 11111111 so when & with anthing with 1 in the first 8
-        // bit it would become zero. 
-    }
-    // after padding we can now do the transforms to do the actuall hash calculations
+    uint64_t bits = (uint64_t)length * 8;
+    for (int i = 0; i < 8; i++) block[56 + i] = (bits >> (56 - i * 8)) & 0xff;
     sha256_transform(state, block);
     for (int i = 0; i < 8; i++)
     {

@@ -67,6 +67,7 @@ struct file_descriptor
     FILE_MODE mode;
     struct process* owner;
     unsigned session;
+    char policy_name[13];
     struct filesystem* filesystem;
 
     // Private data for internal file descriptor
@@ -78,6 +79,10 @@ struct file_descriptor
 
 
 
+int file_policy_allows(int drive, const char* name, FILE_MODE mode);
+int file_chmod(const char* filename, unsigned owner_mask, unsigned other_mask);
+int file_chown(const char* filename, const char* owner);
+void file_close_session(unsigned session);
 void fs_init();
 int fopen(const char* filename, const char* mode_str);
 int fseek(int fd, int offset, FILE_SEEK_MODE whence);
